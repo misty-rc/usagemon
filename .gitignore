@@ -1,0 +1,33 @@
+# Rust / Tauri
+target/
+src-tauri/target/
+
+# Node
+node_modules/
+dist/
+build/
+
+# Svelte
+.svelte-kit/
+
+# 環境変数・秘密情報
+.env
+.env.*
+!.env.example
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.suo
+*.user
+
+# Tauri 生成物
+*.dmg
+*.app/
+*.msi
+*.exe
+src-tauri/gen/
