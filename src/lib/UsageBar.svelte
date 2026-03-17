@@ -8,19 +8,19 @@
   let { label, percent, resetAt = null }: Props = $props();
 
   function barColor(p: number): string {
-    if (p >= 80) return "#ef4444"; // 赤
-    if (p >= 60) return "#f59e0b"; // 黄
-    return "#22c55e";              // 緑
+    if (p >= 80) return "var(--bar-high)";
+    if (p >= 60) return "var(--bar-mid)";
+    return "var(--bar-low)";
   }
 
   function formatReset(ts: number | null): string {
     if (!ts) return "";
     const diff = ts - Math.floor(Date.now() / 1000);
-    if (diff <= 0) return "まもなくリセット";
+    if (diff <= 0) return "resetting soon";
     const h = Math.floor(diff / 3600);
     const m = Math.floor((diff % 3600) / 60);
-    if (h > 0) return `${h}h ${m}m でリセット`;
-    return `${m}m でリセット`;
+    if (h > 0) return `resets in ${h}h ${m}m`;
+    return `resets in ${m}m`;
   }
 </script>
 
@@ -54,10 +54,9 @@
 
   .label {
     font-size: 12px;
-    color: #9ca3af;
+    color: var(--text-muted);
     font-weight: 500;
     text-transform: uppercase;
-    letter-spacing: 0.05em;
   }
 
   .percent {
@@ -68,7 +67,7 @@
 
   .bar-track {
     height: 8px;
-    background: #374151;
+    background: var(--border);
     border-radius: 4px;
     overflow: hidden;
   }
@@ -81,7 +80,7 @@
 
   .reset-time {
     font-size: 11px;
-    color: #6b7280;
+    color: var(--text-faint);
     margin-top: 3px;
   }
 </style>

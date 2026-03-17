@@ -1,95 +1,29 @@
 use crate::{api, auth, history, settings, AppState};
-use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
+use serde::Deserialize;
 use tauri::State;
 use tauri_plugin_autostart::ManagerExt;
 
-#[derive(Debug, Serialize)]
-pub struct AuthStatus {
-    pub authenticated: bool,
-}
-
-#[derive(Debug, Serialize)]
-pub struct StartAuthResult {
-    pub auth_url: String,
-}
-
-/// PKCE フロー中の verifier・state・auth_url を一時保持
-pub struct PkceState(pub Mutex<Option<auth::PkceSession>>);
-
 #[tauri::command]
-pub async fn get_auth_status(state: State<'_, AppState>) -> Result<AuthStatus, String> {
+pub async fn get_auth_status(state: State<'_, AppState>) -> Result<bool, String> {
     let data = state.app_data.lock().unwrap().clone();
-    let authenticated = auth::load_credentials(&data).is_some();
-    Ok(AuthStatus { authenticated })
-}
-
-#[tauri::command]
-pub async fn start_auth(pkce_state: State<'_, PkceState>) -> Result<StartAuthResult, String> {
-    let session = auth::generate_pkce_session();
-    let auth_url = session.auth_url.clone();
-    *pkce_state.0.lock().unwrap() = Some(session);
-    Ok(StartAuthResult { auth_url })
-}
-
-#[tauri::command]
-pub async fn complete_auth(
-    code: String,
-    pkce_state: State<'_, PkceState>,
-    app_state: State<'_, AppState>,
-) -> Result<(), String> {
-    let session = pkce_state
-        .0
-        .lock()
-        .unwrap()
-        .take()
-        .ok_or("認証セッションが見つかりません。再度試してください。")?;
-
-    // "code#state" 形式をパース
-    let (auth_code, returned_state) = auth::parse_auth_code(&code);
-
-    // state が含まれていた場合は検証する
-    if let Some(returned) = returned_state {
-        if returned != session.state {
-            return Err("OAuth state が一致しません。再度認証してください。".to_string());
-        }
-    }
-
-    let creds = auth::exchange_code(&auth_code, &session.verifier, &session.state)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let data = app_state.app_data.lock().unwrap().clone();
-    auth::save_credentials(&data, &creds).map_err(|e| e.to_string())?;
-
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn logout(state: State<'_, AppState>) -> Result<(), String> {
-    let data = state.app_data.lock().unwrap().clone();
-    auth::clear_credentials(&data);
-    Ok(())
+    Ok(auth::load_credentials(&data).is_some())
 }
 
 #[tauri::command]
 pub async fn fetch_usage(state: State<'_, AppState>) -> Result<api::UsageData, String> {
     let data_dir = state.app_data.lock().unwrap().clone();
-    let mut creds = auth::load_credentials(&data_dir).ok_or("未認証")?;
+    let mut creds = auth::load_credentials(&data_dir)
+        .ok_or("Claude Code credentials not found. Please log in to Claude Code.")?;
 
     // トークンが期限切れなら更新
     if chrono::Utc::now().timestamp() >= creds.expires_at - 60 {
         creds = auth::refresh_tokens(&creds.refresh_token)
             .await
             .map_err(|e| e.to_string())?;
-        auth::save_credentials(&data_dir, &creds).map_err(|e| e.to_string())?;
+        let _ = auth::save_credentials(&data_dir, &creds);
     }
 
     let usage = api::fetch_usage(&creds.access_token).await.map_err(|e| {
-        // 401 が返ってきたらクレデンシャルをクリアして認証切れを通知
-        if e.to_string().contains("unauthorized") {
-            auth::clear_credentials(&data_dir);
-        }
         e.to_string()
     })?;
 
@@ -138,13 +72,13 @@ pub async fn save_settings_cmd(
     let data_dir = state.app_data.lock().unwrap().clone();
     settings::save_settings(&data_dir, &s).map_err(|e| e.to_string())?;
 
-    // スタートアップ登録を設定値に同期
     let autostart = app.autolaunch();
     if s.start_on_boot {
         autostart.enable().map_err(|e| e.to_string())?;
     } else {
-        autostart.disable().map_err(|e| e.to_string())?;
+        let _ = autostart.disable();
     }
 
     Ok(())
 }
+

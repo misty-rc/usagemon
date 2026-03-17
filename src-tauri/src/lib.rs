@@ -4,12 +4,11 @@ mod commands;
 mod history;
 mod settings;
 
-use commands::PkceState;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{
     menu::{Menu, MenuItem},
-    tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Emitter, Manager,
 };
 
@@ -36,11 +35,11 @@ pub fn run() {
             app.manage(AppState {
                 app_data: Mutex::new(data_dir),
             });
-            app.manage(PkceState(Mutex::new(None::<auth::PkceSession>)));
 
-            // メインウィンドウを起動時は非表示にする
+            // メインウィンドウを起動時に表示してフォーカス
             if let Some(win) = app.get_webview_window("main") {
-                win.hide()?;
+                win.show()?;
+                win.set_focus()?;
             }
 
             // システムトレイを構築
@@ -50,9 +49,6 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_auth_status,
-            commands::start_auth,
-            commands::complete_auth,
-            commands::logout,
             commands::fetch_usage,
             commands::get_history,
             commands::get_settings,
@@ -75,7 +71,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, .. } = event {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
                 let app = tray.app_handle();
                 if let Some(win) = app.get_webview_window("main") {
                     if win.is_visible().unwrap_or(false) {
