@@ -1,5 +1,6 @@
 use crate::{api, auth, history, settings, AppState};
 use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
 use tauri::State;
 
 #[derive(Debug, Serialize)]
@@ -12,9 +13,13 @@ pub struct StartAuthResult {
     pub auth_url: String,
 }
 
-// PKCE セッションを一時保持するためのスレッドセーフな状態
-use std::sync::Mutex;
-pub struct PkceState(pub Mutex<Option<String>>); // verifier を保持
+/// PKCE フロー中の verifier と state を一時保持
+pub struct PkceState(pub Mutex<Option<PkceSession>>);
+
+pub struct PkceSession {
+    pub verifier: String,
+    pub state: String,
+}
 
 #[tauri::command]
 pub async fn get_auth_status(state: State<'_, AppState>) -> Result<AuthStatus, String> {
@@ -26,8 +31,12 @@ pub async fn get_auth_status(state: State<'_, AppState>) -> Result<AuthStatus, S
 #[tauri::command]
 pub async fn start_auth(pkce_state: State<'_, PkceState>) -> Result<StartAuthResult, String> {
     let session = auth::generate_pkce_session();
-    *pkce_state.0.lock().unwrap() = Some(session.verifier);
-    Ok(StartAuthResult { auth_url: session.auth_url })
+    let auth_url = session.auth_url.clone();
+    *pkce_state.0.lock().unwrap() = Some(PkceSession {
+        verifier: session.verifier,
+        state: session.state,
+    });
+    Ok(StartAuthResult { auth_url })
 }
 
 #[tauri::command]
@@ -36,14 +45,24 @@ pub async fn complete_auth(
     pkce_state: State<'_, PkceState>,
     app_state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let verifier = pkce_state
+    let session = pkce_state
         .0
         .lock()
         .unwrap()
         .take()
         .ok_or("認証セッションが見つかりません。再度試してください。")?;
 
-    let creds = auth::exchange_code(&code, &verifier)
+    // "code#state" 形式をパース
+    let (auth_code, returned_state) = auth::parse_auth_code(&code);
+
+    // state が含まれていた場合は検証する
+    if let Some(returned) = returned_state {
+        if returned != session.state {
+            return Err("OAuth state が一致しません。再度認証してください。".to_string());
+        }
+    }
+
+    let creds = auth::exchange_code(&auth_code, &session.verifier, &session.state)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -63,8 +82,7 @@ pub async fn logout(state: State<'_, AppState>) -> Result<(), String> {
 #[tauri::command]
 pub async fn fetch_usage(state: State<'_, AppState>) -> Result<api::UsageData, String> {
     let data_dir = state.app_data.lock().unwrap().clone();
-    let mut creds = auth::load_credentials(&data_dir)
-        .ok_or("未認証")?;
+    let mut creds = auth::load_credentials(&data_dir).ok_or("未認証")?;
 
     // トークンが期限切れなら更新
     if chrono::Utc::now().timestamp() >= creds.expires_at - 60 {
@@ -74,9 +92,13 @@ pub async fn fetch_usage(state: State<'_, AppState>) -> Result<api::UsageData, S
         auth::save_credentials(&data_dir, &creds).map_err(|e| e.to_string())?;
     }
 
-    let usage = api::fetch_usage(&creds.access_token)
-        .await
-        .map_err(|e| e.to_string())?;
+    let usage = api::fetch_usage(&creds.access_token).await.map_err(|e| {
+        // 401 が返ってきたらクレデンシャルをクリアして認証切れを通知
+        if e.to_string().contains("unauthorized") {
+            auth::clear_credentials(&data_dir);
+        }
+        e.to_string()
+    })?;
 
     // 履歴に追記して保存
     let mut hist = history::load_history(&data_dir);
@@ -95,7 +117,6 @@ pub async fn fetch_usage(state: State<'_, AppState>) -> Result<api::UsageData, S
 
 #[derive(Debug, Deserialize)]
 pub struct HistoryRequest {
-    /// 取得する期間 (秒)
     pub duration_secs: i64,
 }
 

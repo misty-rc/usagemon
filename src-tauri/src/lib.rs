@@ -4,7 +4,7 @@ mod commands;
 mod history;
 mod settings;
 
-use commands::PkceState;
+use commands::{PkceSession, PkceState};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{
@@ -33,7 +33,7 @@ pub fn run() {
             app.manage(AppState {
                 app_data: Mutex::new(data_dir),
             });
-            app.manage(PkceState(Mutex::new(None)));
+            app.manage(PkceState(Mutex::new(None::<PkceSession>)));
 
             // メインウィンドウを起動時は非表示にする
             if let Some(win) = app.get_webview_window("main") {

@@ -4,11 +4,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
-// TODO: Confirm these values from the actual claude-usage-bar source
+// claude-usage-bar (https://github.com/Blimp-Labs/claude-usage-bar) と同じ値を使用
 const AUTH_URL: &str = "https://claude.ai/oauth/authorize";
-const TOKEN_URL: &str = "https://claude.ai/oauth/token";
+const TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
 const CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
-const REDIRECT_URI: &str = "https://claude.ai/oauth/callback";
+const REDIRECT_URI: &str = "https://platform.claude.com/oauth/code/callback";
+const SCOPES: &str = "user:profile user:inference";
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Credentials {
@@ -17,9 +18,11 @@ pub struct Credentials {
     pub expires_at: i64,
 }
 
+/// PKCE セッション情報 (認証フロー中のみ保持)
 #[derive(Debug)]
 pub struct PkceSession {
     pub verifier: String,
+    pub state: String,
     pub auth_url: String,
 }
 
@@ -40,22 +43,41 @@ pub fn generate_pkce_session() -> PkceSession {
         .collect();
 
     let auth_url = format!(
-        "{}?response_type=code&client_id={}&redirect_uri={}&code_challenge={}&code_challenge_method=S256&state={}",
-        AUTH_URL, CLIENT_ID, REDIRECT_URI, challenge, state
+        "{}?response_type=code&client_id={}&redirect_uri={}&code_challenge={}&code_challenge_method=S256&state={}&scope={}",
+        AUTH_URL, CLIENT_ID, REDIRECT_URI, challenge, state,
+        urlencoding::encode(SCOPES)
     );
 
-    PkceSession { verifier, auth_url }
+    PkceSession { verifier, state, auth_url }
 }
 
-pub async fn exchange_code(code: &str, verifier: &str) -> anyhow::Result<Credentials> {
+/// ユーザーが貼り付けるコードは "code#state" 形式の場合がある。
+/// state が含まれていれば返し、検証は呼び出し側で行う。
+pub fn parse_auth_code(raw: &str) -> (String, Option<String>) {
+    let trimmed = raw.trim();
+    if let Some((code, state)) = trimmed.split_once('#') {
+        (code.to_string(), Some(state.to_string()))
+    } else {
+        (trimmed.to_string(), None)
+    }
+}
+
+#[derive(Serialize)]
+struct TokenExchangeBody<'a> {
+    grant_type: &'a str,
+    code: &'a str,
+    state: &'a str,
+    client_id: &'a str,
+    redirect_uri: &'a str,
+    code_verifier: &'a str,
+}
+
+pub async fn exchange_code(
+    code: &str,
+    verifier: &str,
+    state: &str,
+) -> anyhow::Result<Credentials> {
     let client = reqwest::Client::new();
-    let params = [
-        ("grant_type", "authorization_code"),
-        ("code", code),
-        ("client_id", CLIENT_ID),
-        ("redirect_uri", REDIRECT_URI),
-        ("code_verifier", verifier),
-    ];
 
     #[derive(Deserialize)]
     struct TokenResponse {
@@ -64,9 +86,18 @@ pub async fn exchange_code(code: &str, verifier: &str) -> anyhow::Result<Credent
         expires_in: i64,
     }
 
+    let body = TokenExchangeBody {
+        grant_type: "authorization_code",
+        code,
+        state,
+        client_id: CLIENT_ID,
+        redirect_uri: REDIRECT_URI,
+        code_verifier: verifier,
+    };
+
     let resp = client
         .post(TOKEN_URL)
-        .form(&params)
+        .json(&body)
         .send()
         .await?
         .error_for_status()?
@@ -82,13 +113,15 @@ pub async fn exchange_code(code: &str, verifier: &str) -> anyhow::Result<Credent
     })
 }
 
+#[derive(Serialize)]
+struct RefreshBody<'a> {
+    grant_type: &'a str,
+    refresh_token: &'a str,
+    client_id: &'a str,
+}
+
 pub async fn refresh_tokens(refresh_token: &str) -> anyhow::Result<Credentials> {
     let client = reqwest::Client::new();
-    let params = [
-        ("grant_type", "refresh_token"),
-        ("refresh_token", refresh_token),
-        ("client_id", CLIENT_ID),
-    ];
 
     #[derive(Deserialize)]
     struct TokenResponse {
@@ -97,9 +130,15 @@ pub async fn refresh_tokens(refresh_token: &str) -> anyhow::Result<Credentials> 
         expires_in: i64,
     }
 
+    let body = RefreshBody {
+        grant_type: "refresh_token",
+        refresh_token,
+        client_id: CLIENT_ID,
+    };
+
     let resp = client
         .post(TOKEN_URL)
-        .form(&params)
+        .json(&body)
         .send()
         .await?
         .error_for_status()?

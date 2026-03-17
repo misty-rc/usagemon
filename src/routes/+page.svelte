@@ -12,6 +12,8 @@
   interface UsageData {
     window_5h: UsageBucket;
     window_7d: UsageBucket;
+    window_7d_opus: UsageBucket | null;
+    window_7d_sonnet: UsageBucket | null;
     extra: ExtraUsage | null;
     fetched_at: number;
   }
@@ -65,7 +67,15 @@
         req: { duration_secs: 2592000 }, // 30日分
       });
     } catch (e: unknown) {
-      error = String(e);
+      const msg = String(e);
+      error = msg;
+      // 認証切れ (バックエンドがクレデンシャルをクリア済み)
+      if (msg.includes("unauthorized")) {
+        authenticated = false;
+        usage = null;
+        view = "auth";
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      }
     } finally {
       loading = false;
     }
@@ -213,6 +223,12 @@
             percent={usage.window_7d.percent}
             resetAt={usage.window_7d.reset_at}
           />
+          {#if usage.window_7d_opus}
+            <UsageBar label="  Opus" percent={usage.window_7d_opus.percent} />
+          {/if}
+          {#if usage.window_7d_sonnet}
+            <UsageBar label="  Sonnet" percent={usage.window_7d_sonnet.percent} />
+          {/if}
           {#if usage.extra}
             <div class="extra-usage">
               <span class="label">追加使用料</span>
