@@ -48,6 +48,7 @@ struct RawBucket {
 
 #[derive(Debug, Deserialize)]
 struct RawExtraUsage {
+    is_enabled: Option<bool>,
     used_credits: Option<f64>,
     monthly_limit: Option<f64>,
 }
@@ -84,9 +85,16 @@ pub async fn fetch_usage(access_token: &str) -> anyhow::Result<UsageData> {
         }
     };
 
-    let extra = raw.extra_usage.map(|e| ExtraUsage {
-        used_usd: e.used_credits.unwrap_or(0.0) / 100.0,
-        limit_usd: e.monthly_limit.map(|c| c / 100.0),
+    // is_enabled が false の場合は追加使用料欄を表示しない
+    let extra = raw.extra_usage.and_then(|e| {
+        if e.is_enabled.unwrap_or(false) {
+            Some(ExtraUsage {
+                used_usd: e.used_credits.unwrap_or(0.0) / 100.0,
+                limit_usd: e.monthly_limit.map(|c| c / 100.0),
+            })
+        } else {
+            None
+        }
     });
 
     Ok(UsageData {

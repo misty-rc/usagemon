@@ -2,7 +2,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { onMount } from "svelte";
+  import { onMount, onDestroy } from "svelte";
   import UsageBar from "$lib/UsageBar.svelte";
   import UsageChart from "$lib/UsageChart.svelte";
 
@@ -33,8 +33,9 @@
   let authCode = $state("");
   let authUrl = $state("");
 
-  // ポーリングタイマー
+  // ポーリングタイマー・イベントリスナー
   let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let unlisten: (() => void) | null = null;
 
   // --- 初期化 ---
   onMount(async () => {
@@ -42,7 +43,7 @@
     settings = await invoke<Settings>("get_settings");
 
     // トレイからのリフレッシュ要求を受け取る
-    await listen("refresh-requested", () => refresh());
+    unlisten = await listen("refresh-requested", () => refresh());
 
     startPolling();
   });
@@ -56,6 +57,11 @@
       view = "auth";
     }
   }
+
+  onDestroy(() => {
+    unlisten?.();
+    if (pollTimer) clearInterval(pollTimer);
+  });
 
   // --- データ取得 ---
   async function refresh() {
@@ -210,6 +216,10 @@
           <button class="btn-icon" onclick={() => (view = "settings")} title="設定">⚙</button>
         </div>
       </div>
+
+      {#if error && usage}
+        <p class="error-inline">{error}</p>
+      {/if}
 
       {#if usage}
         <div class="usage-section">
@@ -411,6 +421,15 @@
 
   /* --- その他 --- */
   .error { color: #f87171; font-size: 12px; margin-top: 8px; }
+  .error-inline {
+    color: #f87171;
+    font-size: 11px;
+    background: rgba(239,68,68,0.1);
+    border: 1px solid rgba(239,68,68,0.3);
+    border-radius: 4px;
+    padding: 4px 8px;
+    margin-bottom: 8px;
+  }
   .loading-text { color: #6b7280; text-align: center; margin-top: 32px; }
 
   .spinner {

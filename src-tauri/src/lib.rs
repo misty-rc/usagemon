@@ -4,7 +4,7 @@ mod commands;
 mod history;
 mod settings;
 
-use commands::{PkceSession, PkceState};
+use commands::PkceState;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{
@@ -21,7 +21,10 @@ pub struct AppState {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .setup(|app| {
             // アプリデータディレクトリを確定
             let data_dir = app
@@ -33,7 +36,7 @@ pub fn run() {
             app.manage(AppState {
                 app_data: Mutex::new(data_dir),
             });
-            app.manage(PkceState(Mutex::new(None::<PkceSession>)));
+            app.manage(PkceState(Mutex::new(None::<auth::PkceSession>)));
 
             // メインウィンドウを起動時は非表示にする
             if let Some(win) = app.get_webview_window("main") {

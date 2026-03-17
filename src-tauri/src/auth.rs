@@ -120,19 +120,20 @@ struct RefreshBody<'a> {
     client_id: &'a str,
 }
 
-pub async fn refresh_tokens(refresh_token: &str) -> anyhow::Result<Credentials> {
+pub async fn refresh_tokens(current_refresh_token: &str) -> anyhow::Result<Credentials> {
     let client = reqwest::Client::new();
 
     #[derive(Deserialize)]
     struct TokenResponse {
         access_token: String,
-        refresh_token: String,
+        // サーバーが新しいトークンを返さない場合は既存を使い回す
+        refresh_token: Option<String>,
         expires_in: i64,
     }
 
     let body = RefreshBody {
         grant_type: "refresh_token",
-        refresh_token,
+        refresh_token: current_refresh_token,
         client_id: CLIENT_ID,
     };
 
@@ -149,7 +150,8 @@ pub async fn refresh_tokens(refresh_token: &str) -> anyhow::Result<Credentials> 
 
     Ok(Credentials {
         access_token: resp.access_token,
-        refresh_token: resp.refresh_token,
+        refresh_token: resp.refresh_token
+            .unwrap_or_else(|| current_refresh_token.to_string()),
         expires_at,
     })
 }

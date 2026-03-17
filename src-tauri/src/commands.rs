@@ -2,6 +2,7 @@ use crate::{api, auth, history, settings, AppState};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use tauri::State;
+use tauri_plugin_autostart::ManagerExt;
 
 #[derive(Debug, Serialize)]
 pub struct AuthStatus {
@@ -13,13 +14,8 @@ pub struct StartAuthResult {
     pub auth_url: String,
 }
 
-/// PKCE フロー中の verifier と state を一時保持
-pub struct PkceState(pub Mutex<Option<PkceSession>>);
-
-pub struct PkceSession {
-    pub verifier: String,
-    pub state: String,
-}
+/// PKCE フロー中の verifier・state・auth_url を一時保持
+pub struct PkceState(pub Mutex<Option<auth::PkceSession>>);
 
 #[tauri::command]
 pub async fn get_auth_status(state: State<'_, AppState>) -> Result<AuthStatus, String> {
@@ -32,10 +28,7 @@ pub async fn get_auth_status(state: State<'_, AppState>) -> Result<AuthStatus, S
 pub async fn start_auth(pkce_state: State<'_, PkceState>) -> Result<StartAuthResult, String> {
     let session = auth::generate_pkce_session();
     let auth_url = session.auth_url.clone();
-    *pkce_state.0.lock().unwrap() = Some(PkceSession {
-        verifier: session.verifier,
-        state: session.state,
-    });
+    *pkce_state.0.lock().unwrap() = Some(session);
     Ok(StartAuthResult { auth_url })
 }
 
@@ -140,7 +133,18 @@ pub async fn get_settings(state: State<'_, AppState>) -> Result<settings::Settin
 pub async fn save_settings_cmd(
     s: settings::Settings,
     state: State<'_, AppState>,
+    app: tauri::AppHandle,
 ) -> Result<(), String> {
     let data_dir = state.app_data.lock().unwrap().clone();
-    settings::save_settings(&data_dir, &s).map_err(|e| e.to_string())
+    settings::save_settings(&data_dir, &s).map_err(|e| e.to_string())?;
+
+    // スタートアップ登録を設定値に同期
+    let autostart = app.autolaunch();
+    if s.start_on_boot {
+        autostart.enable().map_err(|e| e.to_string())?;
+    } else {
+        autostart.disable().map_err(|e| e.to_string())?;
+    }
+
+    Ok(())
 }
